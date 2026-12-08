@@ -207,11 +207,29 @@ export function fill(template: string, p: Pick<ProspectRow, 'business_name' | 'c
   const values: Record<string, string> = {
     first_name: firstName(p.contact_name) || 'there',
     contact_name: p.contact_name || 'there',
-    business_name: p.business_name || 'your business',
+    business_name: cleanBusinessName(p.business_name) || 'your business',
     address: p.address || 'your building',
     category: p.category || '',
   };
   return String(template ?? '').replace(/\{\{\s*(\w+)\s*\}\}/g, (_, key) => values[key] ?? '');
+}
+
+// Legal endings that make a filled-in name read like a mail merge. Only the
+// email text changes; the saved name keeps them.
+const LEGAL_ENDING =
+  /[\s,]+(l\.?\s?l\.?\s?c\.?|l\.?\s?l\.?\s?p\.?|p\.?\s?l\.?\s?l\.?\s?c\.?|p\.?\s?c\.?|inc\.?|incorporated|corp\.?|corporation|co\.|ltd\.?|d\.?p\.?c\.?|p\.?a\.?)\s*$/i;
+
+/** "Bauer CPAs, LLC" → "Bauer CPAs"; "Fink & Zelmanovitz, P.C." → "Fink & Zelmanovitz". */
+export function cleanBusinessName(name: string): string {
+  let n = String(name ?? '').trim();
+  for (let i = 0; i < 3; i++) {
+    const next = n.replace(LEGAL_ENDING, '').replace(/[\s,]+$/, '').trim();
+    if (next === n) break;
+    n = next;
+  }
+  // Never strip a name down to nothing, or leave "Lee &" from "Lee & Co.".
+  if (n.length < 2 || /(&|\band)$/i.test(n)) return String(name ?? '').trim();
+  return n;
 }
 
 function signatureFor(s: OutreachSettings, app: AppSettings): string {

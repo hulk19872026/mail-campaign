@@ -375,7 +375,7 @@ export function OutreachModal({
               </div>
             </div>
             <p className="text-xs text-muted">
-              Fill-ins: <code>{'{{first_name}}'}</code> (or “there”), <code>{'{{business_name}}'}</code>,{' '}
+              Fill-ins: <code>{'{{first_name}}'}</code> (or “there”), <code>{'{{business_name}}'}</code> (without LLC, Inc, PC…),{' '}
               <code>{'{{address}}'}</code>, <code>{'{{contact_name}}'}</code>, <code>{'{{category}}'}</code>. Keep them
               short and plain — no links or pictures in the text. Leave an email empty to stop the sequence before it.
             </p>

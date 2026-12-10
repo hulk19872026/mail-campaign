@@ -38,7 +38,7 @@ export type OutreachInfo = {
     open_count: number;
     business_name: string | null;
   }[];
-  stats: { sentToday: number; newToday: number };
+  stats: { sentToday: number; newToday: number; newByList: Record<string, number> };
   state: { lastResult: string; lastRunAt: string | null; lastInboxCheckAt: string | null; lastInboxResult: string; lastError: string };
 };
 
@@ -70,7 +70,7 @@ export function OutreachBar({
             </p>
             <p className="text-soft">
               {on
-                ? `${info.stats.newToday} of ${info.settings.daily_new_limit} new prospects emailed today, ${info.stats.sentToday} emails in all. Monday–Friday, ${info.settings.start_time}–${info.settings.end_time}.`
+                ? `${info.stats.newToday} new prospects emailed today (up to ${info.settings.daily_new_limit} per list), ${info.stats.sentToday} emails in all. Monday–Friday, ${info.settings.start_time}–${info.settings.end_time}.`
                 : info.problems[0] ??
                   'Nothing is emailed until you switch it on. Prospects never go through Resend, so customer campaigns are never at risk.'}
             </p>
@@ -300,13 +300,16 @@ export function OutreachModal({
                         set('lists', e.target.checked ? [...settings.lists, l.id] : settings.lists.filter((x) => x !== l.id))
                       }
                     />
-                    {l.label} <span className="text-xs text-muted">({waiting} not emailed yet)</span>
+                    {l.label}{' '}
+                    <span className="text-xs text-muted">
+                      ({waiting} not emailed yet{info.stats.newByList?.[l.id] ? `, ${info.stats.newByList[l.id]} today` : ''})
+                    </span>
                   </label>
                 );
               })}
             </div>
             <div className="grid gap-4 sm:grid-cols-4">
-              <Field label="New prospects per weekday" hint="Follow-ups are extra">
+              <Field label="New prospects per weekday, per list" hint="Each ticked list gets this many. Follow-ups are extra">
                 <Input
                   type="number"
                   min={0}

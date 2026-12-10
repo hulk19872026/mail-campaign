@@ -28,7 +28,7 @@ export type OutreachSettings = {
   enabled: boolean;
   /** Which prospect lists are emailed automatically. */
   lists: string[];
-  /** New prospects emailed per weekday. Follow-ups are on top of this. */
+  /** New prospects emailed per weekday, for EACH ticked list. Follow-ups are on top of this. */
   daily_new_limit: number;
   /** Sending window, HH:mm in the business's timezone, Monday to Friday only. */
   start_time: string;
@@ -60,7 +60,7 @@ export const DEFAULT_OUTREACH: OutreachSettings = {
 };
 
 /** Never more than this many emails of any kind in one day, whatever the settings say. */
-const HARD_DAILY_CAP = 40;
+const HARD_DAILY_CAP = 60;
 /** Days after each email before the next one: email 2 on day 4, email 3 on day 10. */
 const NEXT_GAP_DAYS: Record<number, number | null> = { 1: 3, 2: 6, 3: null };
 /** Opens this soon after sending are usually a spam filter scanning the email, not a person. */
@@ -207,11 +207,29 @@ export function fill(template: string, p: Pick<ProspectRow, 'business_name' | 'c
   const values: Record<string, string> = {
     first_name: firstName(p.contact_name) || 'there',
     contact_name: p.contact_name || 'there',
-    business_name: p.business_name || 'your business',
+    business_name: cleanBusinessName(p.business_name) || 'your business',
     address: p.address || 'your building',
     category: p.category || '',
   };
   return String(template ?? '').replace(/\{\{\s*(\w+)\s*\}\}/g, (_, key) => values[key] ?? '');
+}
+
+// Legal endings that make a filled-in name read like a mail merge. Only the
+// email text changes; the saved name keeps them.
+const LEGAL_ENDING =
+  /[\s,]+(l\.?\s?l\.?\s?c\.?|l\.?\s?l\.?\s?p\.?|p\.?\s?l\.?\s?l\.?\s?c\.?|p\.?\s?c\.?|inc\.?|incorporated|corp\.?|corporation|co\.|ltd\.?|d\.?p\.?c\.?|p\.?a\.?)\s*$/i;
+
+/** "Bauer CPAs, LLC" → "Bauer CPAs"; "Fink & Zelmanovitz, P.C." → "Fink & Zelmanovitz". */
+export function cleanBusinessName(name: string): string {
+  let n = String(name ?? '').trim();
+  for (let i = 0; i < 3; i++) {
+    const next = n.replace(LEGAL_ENDING, '').replace(/[\s,]+$/, '').trim();
+    if (next === n) break;
+    n = next;
+  }
+  // Never strip a name down to nothing, or leave "Lee &" from "Lee & Co.".
+  if (n.length < 2 || /(&|\band)$/i.test(n)) return String(name ?? '').trim();
+  return n;
 }
 
 function signatureFor(s: OutreachSettings, app: AppSettings): string {
@@ -388,6 +406,18 @@ async function markBounced(prospectId: number, why: string) {
   if (row) await audit('prospect.bounced', { entity: 'prospect', entityId: prospectId, details: { why } });
 }
 
+/** First emails sent today, per list, so each list gets its own daily number. */
+async function newTodayByList(day: string, tz: string): Promise<Record<string, number>> {
+  const rows = await query<{ list: string; count: string }>(
+    `SELECT p.list, count(*)::text AS count
+       FROM outreach_messages m JOIN prospects p ON p.id = m.prospect_id
+      WHERE m.error = '' AND m.step = 1 AND (m.sent_at AT TIME ZONE $2)::date = $1::date
+      GROUP BY p.list`,
+    [day, tz]
+  );
+  return Object.fromEntries(rows.map((r) => [r.list, Number(r.count)]));
+}
+
 async function counts(day: string, tz: string) {
   const row = await one<{ total: string; fresh: string; last: string | null }>(
     `SELECT count(*) FILTER (WHERE error = '')::text AS total,
@@ -404,7 +434,7 @@ export async function todayStats() {
   const app = await getSettings();
   const day = DateTime.now().setZone(app.timezone).toISODate() as string;
   const c = await counts(day, app.timezone);
-  return { sentToday: c.total, newToday: c.fresh };
+  return { sentToday: c.total, newToday: c.fresh, newByList: await newTodayByList(day, app.timezone) };
 }
 
 /** Why nothing would be sent right now, or '' when a send is due. */
@@ -444,8 +474,17 @@ export async function runOutreachPass(): Promise<string> {
 
   let p = await nextFollowUp(s.lists, day);
   if (!p) {
-    if (c.fresh >= s.daily_new_limit) return `Sent today's ${s.daily_new_limit} new emails.`;
-    p = await nextNew(s.lists);
+    // Each ticked list has its own daily number. The list with the fewest sent
+    // today goes next, so the lists take turns through the day.
+    const sentByList = await newTodayByList(day, app.timezone);
+    const open = s.lists
+      .filter((l) => (sentByList[l] ?? 0) < s.daily_new_limit)
+      .sort((a, b) => (sentByList[a] ?? 0) - (sentByList[b] ?? 0));
+    if (!open.length) return `Sent today's ${s.daily_new_limit} new emails for each list.`;
+    for (const list of open) {
+      p = await nextNew([list]);
+      if (p) break;
+    }
   }
   if (!p) return 'Nobody waiting to be emailed.';
 
